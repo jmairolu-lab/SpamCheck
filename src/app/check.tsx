@@ -5,7 +5,8 @@ import { BrandHeader, Card, Page, PageHeading, PrimaryButton, RiskBadge } from '
 import { useAppLanguage } from '@/context/app-language';
 import { useAppTheme } from '@/context/app-theme';
 import { useScanHistory } from '@/context/scan-history';
-import { analyzeMessage, type MessageAnalysis } from '@/utils/message-analysis';
+import { checkMessageWithServer } from '@/utils/api';
+import type { MessageAnalysis } from '@/utils/message-analysis';
 
 const sampleMessage =
   'URGENT: Your parcel is on hold. Click the link to verify your account and pay the delivery fee.';
@@ -13,16 +14,24 @@ const sampleMessage =
 export default function CheckScreen() {
   const [message, setMessage] = useState('');
   const [analysis, setAnalysis] = useState<MessageAnalysis | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [offline, setOffline] = useState(false);
   const { colors } = useAppTheme();
   const { t } = useAppLanguage();
   const { addScan } = useScanHistory();
 
-  const checkMessage = () => {
+  const checkMessage = async () => {
     const trimmed = message.trim();
-    if (!trimmed) return;
-    const result = analyzeMessage(trimmed);
-    setAnalysis(result);
-    addScan({ ...result, message: trimmed.slice(0, 100) });
+    if (!trimmed || loading) return;
+    setLoading(true);
+    try {
+      const { analysis: result, source } = await checkMessageWithServer(trimmed);
+      setAnalysis(result);
+      setOffline(source === 'offline');
+      addScan({ ...result, message: trimmed.slice(0, 100) });
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -45,6 +54,7 @@ export default function CheckScreen() {
           onChangeText={(value) => {
             setMessage(value);
             setAnalysis(null);
+            setOffline(false);
           }}
           placeholder={t('Paste the message or link here…')}
           placeholderTextColor={colors.muted}
@@ -61,16 +71,21 @@ export default function CheckScreen() {
           onPress={() => {
             setMessage(sampleMessage);
             setAnalysis(null);
+            setOffline(false);
           }}
           style={({ pressed }) => [styles.sampleButton, pressed && { opacity: 0.65 }]}>
           <Text style={[styles.sampleText, { color: colors.primary }]}>{t('Try a sample message')}</Text>
         </Pressable>
-        <PrimaryButton label={t('Check this message')} onPress={checkMessage} disabled={!message.trim()} />
+        <PrimaryButton
+          label={loading ? t('Checking…') : t('Check this message')}
+          onPress={checkMessage}
+          disabled={!message.trim() || loading}
+        />
         <Text style={[styles.privacyNote, { color: colors.muted }]}>
-          {t('Demo mode · This check runs on your device. Nothing is sent to a server.')}
+          {t('Your message is sent to the PhishGuard server only to calculate the risk score.')}
         </Text>
         <Text style={[styles.disclaimer, { color: colors.muted }]}>
-          {t('The demo analyzer recognizes English warning phrases only. Translated screens do not mean messages in other languages are analyzed accurately.')}
+          {t('The analyzer recognizes English warning phrases only. Translated screens do not mean messages in other languages are analyzed accurately.')}
         </Text>
       </Card>
 
@@ -111,8 +126,13 @@ export default function CheckScreen() {
             <Text style={[styles.adviceText, { color: colors.muted }]}>{t(analysis.advice)}</Text>
           </View>
           <Text style={[styles.disclaimer, { color: colors.muted }]}>
-            {t('This is a demo heuristic, not a guarantee. When in doubt, verify through an official channel.')}
+            {t('This is a rule-based estimate, not a guarantee. When in doubt, verify through an official channel.')}
           </Text>
+          {offline && (
+            <Text style={[styles.disclaimer, { color: colors.danger }]}>
+              {t('Server not reachable, so a basic on-device check was used.')}
+            </Text>
+          )}
         </Card>
       )}
     </Page>
